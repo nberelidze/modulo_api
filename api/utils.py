@@ -7,6 +7,7 @@ from xmlrpc import client as rpc_client
 from typing import Generator
 from contextlib import ExitStack
 
+from django.db.models.sql import AND
 import psycopg2
 from psycopg2.extensions import AsIs
 from django.conf import settings
@@ -14,6 +15,7 @@ from django.db import connections
 from django.utils import timezone
 
 from datetime import datetime, timedelta
+from decimal import Decimal
 
 import uuid
 
@@ -426,6 +428,7 @@ def check_patient_exists(personal_number, mobile_phone):
             FROM res_partner
             WHERE inno_id = %s 
               AND inno_patient = true
+              AND active = true
               AND EXISTS (
                   SELECT 1 
                   FROM regexp_split_to_table(trim(mobile), '[,;.]') AS phone
@@ -483,15 +486,23 @@ def get_parameter_abnormal_indicator(row):
     
     return retval
 
-def generate_reference_range(row):
+def format_decimal(value):
+    if value is None:
+        return None
 
+    if isinstance(value, Decimal):
+        value = value.normalize()
+
+    return format(value, 'f')
+
+def generate_reference_range(row):
     value_min = row.get('value_min')
     value_max = row.get('value_max')
     include_boundaries = row.get('include', False)
 
     has_value_min = value_min is not None and value_min != 0
     has_value_max = value_max is not None and value_max != 0
-    
+
     if include_boundaries:
         less_sign = '≤'
         greater_sign = '≥'
@@ -500,14 +511,13 @@ def generate_reference_range(row):
         greater_sign = '>'
 
     if not has_value_min and not has_value_max:
-        return "-"
+        return '-'
     elif not has_value_min:
-        return f"{less_sign} {value_max}"
+        return f'{less_sign} {format_decimal(value_max)}'
     elif not has_value_max:
-        return f"{greater_sign} {value_min}"
+        return f'{greater_sign} {format_decimal(value_min)}'
     elif value_min < value_max:
-        # return f"{value_min} {less_sign} x {less_sign} {value_max}"
-        return f"{value_min} - {value_max}"
+        return f'{format_decimal(value_min)} - {format_decimal(value_max)}'
     else:
         return 'Error'
 
@@ -1303,7 +1313,7 @@ def generate_pivot_table(personal_number, category_id, max_results=5, lang='ka_G
         # First get the partner_id for this personal number
         sql_partner = """
             SELECT id FROM res_partner 
-            WHERE inno_id = %s AND inno_patient = true
+            WHERE inno_id = %s AND inno_patient = true AND active = true
             LIMIT 1
         """
         cursor.execute(sql_partner, (personal_number,))
@@ -1335,7 +1345,7 @@ def generate_pivot_table(personal_number, category_id, max_results=5, lang='ka_G
         categ_name = categ_name_geo if categ_name_geo else categ_name_eng
         
         is_cbc_test = 'CBC' in categ_abbr if categ_abbr else False
-        cbc_date_filter = "AND il.date_order > '2024-09-01'" if is_cbc_test else ''
+        date_filter = 'AND il.date_order >= ' + ("'2024-09-01'" if is_cbc_test else "'2020-01-01'")
         
         # Query lab order parameters
         sql_params = f"""
@@ -1358,7 +1368,7 @@ def generate_pivot_table(personal_number, category_id, max_results=5, lang='ka_G
                 AND ilp.active
                 AND il.categ_id = %s
                 AND il.state = 'done'
-                {cbc_date_filter}
+                {date_filter}
             ORDER BY ilp.date_value, ilp.laborder_id
         """
         cursor.execute(sql_params, (lang, partner_id, category_id))

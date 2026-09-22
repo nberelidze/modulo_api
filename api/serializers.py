@@ -1,10 +1,23 @@
 import functools
+import datetime
 
+from django.utils import timezone as dj_timezone
 from rest_framework import serializers
 
 from zoneinfo import ZoneInfo
 
 tzTBS = ZoneInfo('Asia/Tbilisi')
+
+class OerpUTCDateTimeField(serializers.DateTimeField):
+    """
+    OpenERP's Postgres columns are 'timestamp without time zone' storing naive UTC values.
+    Localize them as UTC first, then let DateTimeField convert to `default_timezone` for display,
+    instead of (incorrectly) treating the naive UTC value as if it were already Tbilisi local time.
+    """
+    def enforce_timezone(self, value):
+        if value is not None and dj_timezone.is_naive(value):
+            value = dj_timezone.make_aware(value, datetime.timezone.utc)
+        return super().enforce_timezone(value)
 
 class OerpSerializerMixin:
     """
@@ -316,7 +329,7 @@ class LabOrderParameterSerializer(serializers.Serializer):
     # instrument_id = serializers.IntegerField(allow_null=True, required=False)
     instrument_name = serializers.CharField(allow_null=True, required=False, allow_blank=True)
     # default_instrument_code = serializers.CharField(allow_null=True, required=False, allow_blank=True)
-    updated_at = serializers.DateTimeField(allow_null=True, required=False, default_timezone=tzTBS)
+    updated_at = OerpUTCDateTimeField(allow_null=True, required=False, default_timezone=tzTBS)
     # updated_by = serializers.IntegerField(allow_null=True, required=False)
     reference_range = serializers.CharField(allow_null=True, required=False)
     material_id = serializers.IntegerField(allow_null=True, required=False)
@@ -335,7 +348,7 @@ class LabOrderDetailSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=64)
     state = serializers.CharField(allow_null=True, required=False)
     # shop_id = serializers.IntegerField()
-    date_order = serializers.DateTimeField(allow_null=True, required=False, default_timezone=tzTBS)
+    date_order = OerpUTCDateTimeField(allow_null=True, required=False, default_timezone=tzTBS)
     # partner_id = serializers.IntegerField()
     # add_id = serializers.IntegerField(allow_null=True, required=False)
     # inno_height = serializers.FloatField(allow_null=True, required=False)
@@ -344,7 +357,7 @@ class LabOrderDetailSerializer(serializers.Serializer):
     user_portal_categ_id = serializers.IntegerField(allow_null=True, required=False)
     user_portal_categ_name = serializers.CharField(allow_null=True, required=False, allow_blank=True)
     user_portal_categ_name_geo = serializers.CharField(allow_null=True, required=False, allow_blank=True)
-    date_done = serializers.DateTimeField(allow_null=True, required=False, default_timezone=tzTBS)
+    date_done = OerpUTCDateTimeField(allow_null=True, required=False, default_timezone=tzTBS)
     # print_urin = serializers.BooleanField(allow_null=True, required=False)
     # active = serializers.BooleanField(allow_null=True, required=False)
     comment_inside = serializers.CharField(allow_null=True, required=False, allow_blank=True)
@@ -352,8 +365,8 @@ class LabOrderDetailSerializer(serializers.Serializer):
     # cap_blood = serializers.BooleanField(allow_null=True, required=False)
     # erythrocyte = serializers.BooleanField(allow_null=True, required=False)
     # not_read = serializers.BooleanField(allow_null=True, required=False)
-    create_date = serializers.DateTimeField(allow_null=True, required=False, default_timezone=tzTBS)
-    write_date = serializers.DateTimeField(allow_null=True, required=False, default_timezone=tzTBS)
+    create_date = OerpUTCDateTimeField(allow_null=True, required=False, default_timezone=tzTBS)
+    write_date = OerpUTCDateTimeField(allow_null=True, required=False, default_timezone=tzTBS)
     parameters = LabOrderParameterSerializer(many=True, required=False, help_text="List of test parameters for this lab order")
     pdf_files = LabOrderPDFSerializer(many=True, required=False, default=list, help_text="List of PDF files associated with this lab order")
     has_details = serializers.BooleanField(required=False, default=False, help_text="Indicates if the lab order has detailed parameters available")
