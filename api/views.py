@@ -39,7 +39,7 @@ from .authentication import PatientJWTAuthentication
 from .utils import get_labtests, get_labtest_parameters, get_patient_by_personal_number, check_patient_exists, \
     get_web_product_categories, get_labtests_by_web_category, \
     generate_patient_tokens, refresh_patient_token, revoke_patient_tokens, get_lab_orders, get_lab_order_stats, \
-    create_partner, get_or_create_patient, create_sale_order, generate_pivot_table, \
+    create_partner, get_or_create_patient, create_sale_order, generate_pivot_table, generate_pivot_table_v2,\
     get_labtests_rpc, get_labtest_pdfs
 
 logger = logging.getLogger(__name__)
@@ -1038,7 +1038,7 @@ class GetPatientPivotTable(APIView):
             if lang not in ['ka_GE', 'en_US']:
                 lang = 'ka_GE'
             
-            pivot_data = generate_pivot_table(personal_number, category_id, max_results, lang)
+            pivot_data = generate_pivot_table_v2(personal_number, category_id, max_results, lang)
             
             if pivot_data is None:
                 logger.warning(f"/api/patient/pivot patient or category not found")

@@ -33,6 +33,62 @@ DATE_FORMAT = settings.DATE_FORMAT
 DATETIME_FORMAT = settings.DATETIME_FORMAT
 
 PDF_SERVER_URL = 'https://p.mrcheveli.com/'
+DOCNET_CATEGORY_IDS = (16, 17, 71, 72, 219)
+
+
+def _fetch_laborder_pdfs(cursor, orders):
+    """
+    Fetch published PDFs for lab orders, keyed by laborder id.
+
+    orders: list of (laborder_id, categ_id). Documents registered on 'inno.laborder' are
+    used when present; otherwise, for DOCNET_CATEGORY_IDS orders, documents registered on the
+    'inno.docnet' of the same sale order are used.
+    """
+    pdfs = {}
+    if not orders:
+        return pdfs
+
+    def add(laborder_id, res_model, row):
+        uuid, store_fname, name, comment = row
+        pdfs.setdefault(laborder_id, []).append({
+            'uuid': uuid,
+            'store_fname': store_fname,
+            'name': name,
+            'comment': comment,
+            'res_model': res_model,
+            'url': PDF_SERVER_URL + (store_fname or ''),
+        })
+
+    cursor.execute("""
+        SELECT uuid, store_fname, name, comment, res_id
+        FROM modulo_document_registry
+        WHERE res_model = 'inno.laborder'
+          AND res_id = ANY(%s)
+          AND state = 'published'
+        ORDER BY create_date
+    """, ([oid for oid, _ in orders],))
+    
+    for row in cursor.fetchall():
+        add(row[4], 'inno.laborder', row[:4])
+
+    docnet_laborder_ids = [oid for oid, categ_id in orders
+                  if oid not in pdfs and categ_id in DOCNET_CATEGORY_IDS]
+    
+    if docnet_laborder_ids:
+        cursor.execute("""
+            SELECT mdr.uuid, mdr.store_fname, mdr.name, mdr.comment, il.id
+            FROM inno_laborder il
+                JOIN inno_docnet d ON d.order_id = il.order_id
+                JOIN modulo_document_registry mdr ON mdr.res_id = d.id AND mdr.res_model = 'inno.docnet'
+            WHERE il.id = ANY(%s)
+              AND mdr.state = 'published'
+            ORDER BY mdr.create_date
+        """, (docnet_laborder_ids,))
+
+        for row in cursor.fetchall():
+            add(row[4], 'inno.docnet', row[:4])
+
+    return pdfs
 
 # Cache for OpenERP XML-RPC connection parameters
 _oerp_xmlrpc_cache = {}
@@ -395,7 +451,7 @@ def get_patient_by_personal_number(personal_number):
             SELECT id, inno_first_name, inno_last_name, inno_birthdate, 
                    street, mobile, email, inno_code
             FROM res_partner
-            WHERE inno_id = %s AND inno_patient = true
+            WHERE inno_id = %s AND inno_patient = true AND active = true
         """
         cursor.execute(sql, (personal_number,))
         
@@ -560,7 +616,7 @@ def get_lab_orders(personal_number, laborder_id=None, include_parameters=False):
         # 15.	80 - მორფოლოგიური კვლევები
 
         NO_DETAILS_CATEGORY_IDS = (238,6,58,59,94,65,157,17,53,102,50,21,51,74,75,77,80)
-        NO_PDF_CATEGORY_IDS     = (    6,58,59,94,65,157,17,53,102,50,21,51,74,75,77,80)
+        NO_PDF_CATEGORY_IDS     = (    6,58,59,94,65,102,50,51,74,75,77,80)
 
         params_dict = {
             'personal_number': personal_number,
@@ -736,51 +792,23 @@ def get_lab_orders(personal_number, laborder_id=None, include_parameters=False):
             if lab_order['categ_id'] in NO_PDF_CATEGORY_IDS:
                 lab_order['pdf_files'] = []  # No PDFs for this category
             else:
-                # Fetch associated PDFs from modulo_document_registry
-                sql_pdfs = """
-                    SELECT uuid, store_fname, name, comment
-                    FROM modulo_document_registry
-                    WHERE res_model = 'inno.laborder'
-                    AND res_id = %s
-                    AND state = 'published'
-                    ORDER BY create_date
-                """
-                cursor.execute(sql_pdfs, (laborder_id,))
-                pdf_columns = [col[0] for col in cursor.description]
-                lab_order['pdf_files'] = [
-                    {**dict(zip(pdf_columns, row)), 'url': PDF_SERVER_URL + (row[1] or '')}
-                    for row in cursor.fetchall()
-                ]
-            
+                lab_order['pdf_files'] = _fetch_laborder_pdfs(
+                    cursor, [(laborder_id, lab_order['categ_id'])]
+                ).get(laborder_id, [])
+
             return lab_order
         else:
             # Multiple orders
             lab_orders = [dict(zip(columns, row)) for row in cursor.fetchall()]
             
             if lab_orders:
-                laborder_ids = [o['id'] for o in lab_orders if o['categ_id'] not in NO_PDF_CATEGORY_IDS]
-                sql_pdfs = """
-                    SELECT uuid, store_fname, name, comment, res_id
-                    FROM modulo_document_registry
-                    WHERE res_model = 'inno.laborder'
-                      AND res_id = ANY(%s)
-                      AND state = 'published'
-                    ORDER BY create_date
-                """
-                cursor.execute(sql_pdfs, (laborder_ids,))
-                pdfs_by_order = {}
-                for pdf_row in cursor.fetchall():
-                    pdf_uuid, store_fname, pdf_name, pdf_comment, pdf_res_id = pdf_row
-                    pdfs_by_order.setdefault(pdf_res_id, []).append({
-                        'uuid': pdf_uuid,
-                        'store_fname': store_fname,
-                        'name': pdf_name,
-                        'comment': pdf_comment,
-                        'url': PDF_SERVER_URL + (store_fname or ''),
-                    })
+                pdfs_by_order = _fetch_laborder_pdfs(
+                    cursor,
+                    [(o['id'], o['categ_id']) for o in lab_orders if o['categ_id'] not in NO_PDF_CATEGORY_IDS],
+                )
                 for order in lab_orders:
                     order['pdf_files'] = pdfs_by_order.get(order['id'], [])
-            
+
             logger.debug(f"get_lab_orders({personal_number}) found {len(lab_orders)} lab order(s)")
             return lab_orders
 
@@ -1459,3 +1487,187 @@ def generate_pivot_table(personal_number, category_id, max_results=5, lang='ka_G
         logger.debug(f"generate_pivot_table() generated pivot with {len(columns_list)} columns and {len(rows_list)} rows")
         return result
 
+
+
+def generate_pivot_table_v2(personal_number, category_id, max_results=5, lang='ka_GE'):
+    """
+    Generate a pivot table of lab order parameters for a patient.
+    Same as generate_pivot_table, but orderby is not part of the pivot index, so a
+    parameter whose sequence changed over time still yields a single row ordered by
+    its latest sequence.
+    Converts lab order parameters into a pivot table with dates as columns and parameters as rows.
+    
+    Args:
+        personal_number: 11-digit Georgian personal identification number
+        category_id: Lab test category ID to filter results
+        max_results: Maximum number of most recent test results to include (default: 5)
+        lang: Language code for translations (default: 'ka_GE')
+        
+    Returns:
+        Dictionary containing:
+        - categoryId: The category ID
+        - categoryName: Name of the category
+        - patientId: Patient partner ID
+        - columns: List of column definitions [{laborder_id, date}, ...]
+        - rows: List of parameter rows with values [{parameter, orderby, values: {...}}, ...]
+        - totalRows: Total number of parameter rows
+        
+        Returns None if patient not found or no data available
+    """
+
+    with get_oerp_connection().cursor() as cursor:
+        # First get the partner_id for this personal number
+        sql_partner = """
+            SELECT id FROM res_partner 
+            WHERE inno_id = %s AND inno_patient = true AND active = true
+            LIMIT 1
+        """
+        cursor.execute(sql_partner, (personal_number,))
+        partner_row = cursor.fetchone()
+        
+        if not partner_row:
+            logger.debug(f"generate_pivot_table_v2({personal_number}) patient not found")
+            return None
+        
+        partner_id = partner_row[0]
+        
+        # Check if the category is CBC (includes special date filter in OpenERP)
+        sql_categ = """
+            SELECT pc.name, pc.inno_abbr, it.value as name_geo
+            FROM product_category pc
+            LEFT JOIN ir_translation it ON it.res_id = pc.id 
+                AND it.lang = %s 
+                AND it.name = 'product.category,name'
+            WHERE pc.id = %s
+        """
+        cursor.execute(sql_categ, (lang, category_id))
+        categ_row = cursor.fetchone()
+        
+        if not categ_row:
+            logger.debug(f"generate_pivot_table_v2() category {category_id} not found")
+            return None
+        
+        categ_name_eng, categ_abbr, categ_name_geo = categ_row
+        categ_name = categ_name_geo if categ_name_geo else categ_name_eng
+        
+        is_cbc_test = 'CBC' in categ_abbr if categ_abbr else False
+        date_filter = 'AND il.date_order >= ' + ("'2024-09-01'" if is_cbc_test else "'2020-01-01'")
+        
+        # Query lab order parameters
+        sql_params = f"""
+            SELECT 
+                ilp.laborder_id, 
+                DATE(ilp.date_value) as date, 
+                CONCAT_WS('/', ilp.parameter_id, ilp.uom_id) as param_id_uom, 
+                CONCAT_WS(',', COALESCE(it.value, ip.name), NULLIF(pu.name, '.')) as parameter,
+                COALESCE(NULLIF(ilp.value, 0)::text, itv.name) as value, 
+                ilp.sequence as orderby
+            FROM inno_laborder_parameter ilp
+            JOIN inno_laborder il ON ilp.laborder_id = il.id
+            LEFT JOIN inno_textvalue itv ON ilp.value_text = itv.id
+            LEFT JOIN inno_parameter ip ON ilp.parameter_id = ip.id
+            LEFT JOIN product_uom pu ON ilp.uom_id = pu.id
+            LEFT JOIN ir_translation it ON it.res_id = ip.id 
+                AND it.lang = %s 
+                AND it.name = 'inno.parameter,name'
+            WHERE ilp.partner_id = %s 
+                AND ilp.active
+                AND il.categ_id = %s
+                AND il.state = 'done'
+                {date_filter}
+            ORDER BY ilp.date_value, ilp.laborder_id
+        """
+        cursor.execute(sql_params, (lang, partner_id, category_id))
+        
+        # Fetch results into a pandas DataFrame
+        columns = [col[0] for col in cursor.description]
+        rows = cursor.fetchall()
+        
+        if not rows:
+            logger.debug(f"generate_pivot_table_v2() no data found for partner_id={partner_id}, category_id={category_id}")
+            return {
+                'categoryId': category_id,
+                'categoryName': categ_name,
+                'patientId': partner_id,
+                'columns': [],
+                'rows': [],
+                'totalRows': 0
+            }
+        
+        raw_df = pd.DataFrame(rows, columns=columns)
+
+        # A parameter's sequence may change over time; use its latest sequence
+        # (rows are ordered by date_value) so each param_id_uom yields a single row.
+        latest_orderby = raw_df.groupby('param_id_uom')['orderby'].last()
+        
+        # Create pivot table
+        pivot_df = pd.pivot_table(
+            raw_df, 
+            values='value', 
+            index=['param_id_uom', 'parameter'], 
+            columns=['laborder_id', 'date'], 
+            aggfunc=lambda x: x, 
+            fill_value='-'
+        )
+        
+        # Keep last N results
+        pivot_df = pivot_df.iloc[:, -max_results:]
+        
+        if pivot_df.empty:
+            logger.debug(f"generate_pivot_table_v2() pivot table is empty")
+            return {
+                'categoryId': category_id,
+                'categoryName': categ_name,
+                'patientId': partner_id,
+                'columns': [],
+                'rows': [],
+                'totalRows': 0
+            }
+        
+        # Build columns list (dates)
+        columns_list = []
+        laborder_id_map = {}
+        
+        for idx, col_tuple in enumerate(pivot_df.columns):
+            laborder_id, date = col_tuple
+            columns_list.append({
+                'laborderId': int(laborder_id),
+                'date': str(date)
+            })
+            laborder_id_map[laborder_id] = idx
+        
+        # Convert pivot to dictionary and build rows
+        pivot_dict = pivot_df.where(pd.notnull(pivot_df), None).to_dict(orient='index', into=OrderedDict)
+        
+        rows_list = []
+        for param_tuple, param_data in pivot_dict.items():
+            param_id_uom, parameter_name = param_tuple
+            orderby = latest_orderby[param_id_uom]
+            
+            # Build values dict for this parameter across all dates
+            values = {}
+            for col_tuple, value in param_data.items():
+                laborder_id, date = col_tuple
+                col_idx = laborder_id_map[laborder_id]
+                values[f'col_{col_idx}'] = value
+            
+            rows_list.append({
+                'parameterIdUom': param_id_uom,
+                'parameter': parameter_name,
+                'orderby': int(orderby) if pd.notnull(orderby) else 999,
+                'values': values
+            })
+
+        rows_list.sort(key=lambda r: r['orderby'])
+        
+        result = {
+            'categoryId': category_id,
+            'categoryName': categ_name,
+            'patientId': partner_id,
+            'columns': columns_list,
+            'rows': rows_list,
+            'totalRows': len(rows_list)
+        }
+        
+        logger.debug(f"generate_pivot_table_v2() generated pivot with {len(columns_list)} columns and {len(rows_list)} rows")
+        return result

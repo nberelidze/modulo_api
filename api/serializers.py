@@ -340,6 +340,7 @@ class LabOrderPDFSerializer(serializers.Serializer):
     uuid = serializers.CharField(allow_null=True)
     name = serializers.CharField(allow_null=True, required=False)
     comment = serializers.CharField(allow_null=True, required=False, allow_blank=True)
+    res_model = serializers.CharField(required=False, help_text="Document source: 'inno.laborder' or 'inno.docnet'")
     url = serializers.CharField(help_text="Full URL to the PDF file")
 
 class LabOrderDetailSerializer(serializers.Serializer):

@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="ka">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LIMS Proxy API 1.0.0 — ინტეგრაციის სახელმძღვანელო</title>
+<style>
+body { margin: 0; background: #fff; color: #202629; font: 16px/1.65 "Noto Sans Georgian", system-ui, sans-serif; }
+main { max-width: 60rem; margin: 0 auto; padding: 2rem clamp(1rem, 4vw, 3rem) 4rem; }
+h1, h2, h3 { line-height: 1.35; color: #173b43; }
+h1 { font-size: clamp(1.65rem, 4vw, 2.4rem); }
+h2 { margin-top: 2.2rem; border-bottom: 1px solid #ccd8da; padding-bottom: .35rem; }
+h3 { margin-top: 1.5rem; }
+li + li { margin-top: .35rem; }
+.table { overflow-x: auto; margin: 1rem 0; }
+table { width: 100%; border-collapse: collapse; }
+th, td { border: 1px solid #ccd8da; padding: .55rem .7rem; text-align: left; vertical-align: top; }
+th { background: #edf4f4; }
+code, pre { font-family: "DejaVu Sans Mono", monospace; font-size: .88em; }
+code { overflow-wrap: anywhere; color: #173b43; }
+pre { margin: 1rem 0; padding: .8rem 1rem; background: #f2f6f6; white-space: pre-wrap; overflow-wrap: anywhere; }
+pre code { font-size: inherit; }
+@media print {
+  main { max-width: none; padding: 0; }
+  body { font-size: 10pt; }
+  h1, h2, h3 { break-after: avoid; }
+  tr, pre { break-inside: avoid; }
+  .table { overflow: visible; }
+}
+</style>
+</head>
+<body>
+<main>
+<h1>LIMS Proxy API 1.0.0 — ინტეგრაციის სახელმძღვანელო</h1>
+<p>API-ით შეგიძლიათ ლაბორატორიული კვლევების კატალოგის მიღება, პაციენტისა და შეკვეთის რეგისტრაცია, პაციენტის კვლევების შედეგების ნახვა და სესიების მართვა.</p>
+<h2>კავშირი და მონაცემთა ფორმატი</h2>
+<p>მაგალითებში <code>BASE_URL</code> არის ინტეგრაციისთვის გამოყოფილი სერვერის მისამართი <code>/api</code> სუფიქსის გარეშე. მისამართი მიიღეთ API-ის მომწოდებლისგან. იმავე სერვერზე ინტერაქტიული აღწერა ხელმისაწვდომია <code>/api/docs/</code> მისამართზე, ხოლო OpenAPI YAML სქემა — <code>/api/schema/</code> მისამართზე.</p>
+<ul>
+<li>გამოიყენეთ ცხრილში მითითებული მეთოდი და მისამართი ბოლო <code>/</code> სიმბოლოს ჩათვლით.</li>
+<li>JSON მოთხოვნას დაურთეთ <code>Content-Type: application/json</code>. პასუხისთვის შეგიძლიათ მიუთითოთ <code>Accept: application/json</code>.</li>
+<li>პირადი ნომერი გაგზავნეთ 11 ციფრისგან შემდგარი სტრიქონით, რათა საწყისი ნულები შენარჩუნდეს. დაბადების თარიღის ფორმატია <code>YYYY-MM-DD</code>, ხოლო თარიღისა და დროისთვის გამოიყენეთ ISO 8601 დროის სარტყლით.</li>
+<li>ველების სახელები გადაიტანეთ ზუსტად ისე, როგორც მოცემულია მაგალითებში. პასუხებში გვხვდება როგორც <code>camelCase</code>, ისე <code>snake_case</code>. არასავალდებულო ველი შესაძლოა გამოტოვებული იყოს. <code>null</code> აღნიშნავს ველს, რომლის მნიშვნელობაც ცარიელია.</li>
+<li>მაგალითებში გამოყენებულია საილუსტრაციო მონაცემები. რეალური პაციენტის მონაცემები და ტოკენები გადასცით HTTPS-ით და შეინახეთ დაცულად.</li>
+</ul>
+<h2>ავთენტიფიკაცია და სესიები</h2>
+<h3>წვდომის მიღება</h3>
+<p>გაგზავნეთ <code>POST /api/patient/check/</code>. ორივე ველი სავალდებულოა. მობილურის ნომერი უნდა იწყებოდეს <code>5</code>-ით და სულ ცხრა ციფრს შეიცავდეს. მიიღება საქართველოს ქვეყნის კოდით ჩაწერილი ფორმატიც, მაგალითად <code>+995500000000</code>.</p>
+<pre><code>curl -X POST &quot;$BASE_URL/api/patient/check/&quot; \
+  -H &#x27;Content-Type: application/json&#x27; \
+  -d &#x27;{&quot;personalNumber&quot;:&quot;00000000000&quot;,&quot;mobilePhone&quot;:&quot;500000000&quot;}&#x27;</code></pre>
+<p>თუ პირადი ნომრისა და მობილურის წყვილი მოიძებნა, <code>200</code> პასუხი შეიცავს შემდეგ ველებს.</p>
+<pre><code>{
+  &quot;exists&quot;: true,
+  &quot;accessToken&quot;: &quot;&lt;ACCESS_TOKEN&gt;&quot;,
+  &quot;refreshToken&quot;: &quot;&lt;REFRESH_TOKEN&gt;&quot;,
+  &quot;expiresIn&quot;: 900
+}</code></pre>
+<p><code>expiresIn</code> არის წვდომის ტოკენის მოქმედების ვადა წამებში. გამოიყენეთ პასუხში მიღებული მნიშვნელობა. თუ წყვილი ვერ მოიძებნა, მიიღებთ <code>200</code> პასუხს სხეულით <code>{&quot;exists&quot;: false}</code>.</p>
+<p>დაცულ ოპერაციებზე გაგზავნეთ <code>Authorization: Bearer &lt;ACCESS_TOKEN&gt;</code>. Swagger-ის <strong>Authorize</strong> ველში ჩასვით წვდომის ტოკენი. Swagger სათაურს ავტომატურად დაურთავს შესაბამის პრეფიქსს.</p>
+<pre><code>curl &quot;$BASE_URL/api/patient/laborders/&quot; \
+  -H &quot;Authorization: Bearer $ACCESS_TOKEN&quot;</code></pre>
+<div class="table"><table><thead><tr><th>მეთოდი და მისამართი</th><th>წვდომა</th><th>მოთხოვნა და წარმატებული პასუხი</th></tr></thead><tbody><tr><td><code>POST /api/patient/check/</code></td><td>პაციენტის JWT-ის გარეშე</td><td><code>personalNumber</code> და <code>mobilePhone</code>. <code>200</code> — <code>exists</code> და წარმატებული დამთხვევისას ტოკენები.</td></tr><tr><td><code>POST /api/patient/refresh/</code></td><td>განახლების ტოკენი მოთხოვნის სხეულში</td><td><code>{&quot;refreshToken&quot;:&quot;&lt;REFRESH_TOKEN&gt;&quot;}</code>. <code>200</code> — <code>accessToken</code>, <code>expiresIn</code> და როტაციისას ახალი <code>refreshToken</code>. თუ ახალი განახლების ტოკენი მიიღეთ, ჩაანაცვლეთ შენახული მნიშვნელობა.</td></tr><tr><td><code>GET /api/patient/sessions/</code></td><td>პაციენტის JWT</td><td><code>200</code> — <code>sessions</code> და <code>totalSessions</code>. სესიაში მოცემულია <code>sessionId</code> (UUID), <code>deviceName</code>, <code>clientIp</code>, <code>createdAt</code>, <code>lastUsedAt</code> და <code>isActive</code>.</td></tr><tr><td><code>POST /api/patient/session/revoke/</code></td><td>პაციენტის JWT</td><td><code>{&quot;sessionId&quot;:&quot;&lt;SESSION_UUID&gt;&quot;}</code>. აუქმებს მოცემულ სესიასთან დაკავშირებულ ტოკენებს. <code>200</code> — <code>success</code>, <code>tokensRevoked</code> და <code>message</code>.</td></tr><tr><td><code>POST /api/patient/revoke/</code></td><td>მართვის ოპერაცია</td><td>პაციენტის ყველა ტოკენის გაუქმება. სავალდებულოა <code>personalNumber</code> (მაქსიმუმ 11 სიმბოლო). <code>reason</code> არასავალდებულოა (მაქსიმუმ 255 სიმბოლო). <code>200</code> — <code>success</code>, <code>tokensRevoked</code> და <code>message</code>. გამოყენებამდე წვდომის პირობები შეათანხმეთ API-ის მომწოდებელთან.</td></tr></tbody></table></div>
+<p>განახლების ტოკენის უარყოფისას (<code>401</code>) ხელახლა გაიარეთ წვდომის მიღების პროცესი. კონკრეტული მოწყობილობიდან გასასვლელად გამოიყენეთ შესაბამისი <code>sessionId</code>.</p>
+<h2>კვლევების კატალოგი</h2>
+<p>კატალოგის ოპერაციებს პაციენტის JWT არ სჭირდება. მისამართში მოცემული იდენტიფიკატორები მთელი რიცხვებია.</p>
+<div class="table"><table><thead><tr><th>მეთოდი და მისამართი</th><th><code>200</code> პასუხი</th></tr></thead><tbody><tr><td><code>GET /api/labtest-categories/</code></td><td><code>{&quot;results&quot;:[...]}</code> — ვებკატეგორიები. თითოეულს აქვს <code>id</code>, <code>name</code>, <code>name_geo</code> და ქვეყნის ველები <code>country_id</code>, <code>country_name</code>, <code>country_name_geo</code>.</td></tr><tr><td><code>GET /api/labtest-category/{web_category_id}/</code></td><td><code>{&quot;results&quot;:[...]}</code> — მოცემულ კატეგორიაში ვებგვერდზე გამოსაჩენად მონიშნული კვლევები. გამოიყენეთ ვებკატეგორიის <code>id</code>.</td></tr><tr><td><code>GET /api/labtests/</code></td><td><code>{&quot;results&quot;:[...]}</code> — კვლევების სია.</td></tr><tr><td><code>GET /api/labtests/{id}/</code></td><td>ერთი კვლევის ობიექტი. გამოიყენეთ კვლევის <code>id</code>.</td></tr><tr><td><code>GET /api/labtests/{id}/pdfs/</code></td><td>ქართული და ინგლისური PDF დანართები. <code>pdf_geo</code> და <code>pdf_eng</code> არის Base64 სტრიქონები. ფაილების სახელებია <code>pdf_geo_filename</code> და <code>pdf_eng_filename</code>. შესაბამისი დანართის არქონისას ველები შეიძლება იყოს <code>null</code>.</td></tr><tr><td><code>GET /api/labtest-parameters/{id}/</code></td><td><code>{&quot;results&quot;:[...]}</code> — მოცემული კვლევის პარამეტრები. თითოეულს აქვს <code>code</code>, <code>name</code> და <code>name_geo</code>.</td></tr></tbody></table></div>
+<p>კვლევის ობიექტში <code>id</code> არის კვლევის იდენტიფიკატორი, <code>lis_code</code> და <code>ss_code</code> — კოდები, <code>name</code> და <code>name_geo</code> — სახელები, <code>active</code> — აქტიურობის მაჩვენებელი, ხოლო <code>list_price</code> — ათწილადი თანხა სტრიქონის სახით ან <code>null</code>. ასევე გვხვდება <code>web_category_id</code> და ქვეყნის ველები. დამატებით შეიძლება დაბრუნდეს მომზადების ინსტრუქციები (<code>preparation_notes</code>, <code>preparation_notes_geo</code>), ქვეკვლევები (<code>subtests</code>, ელემენტის ველები <code>id</code>, <code>name</code>, <code>name_geo</code>, <code>sequence</code>), <code>has_pdf</code>, <code>seo_keywords</code>, <code>web_notes</code> და <code>web_notes_geo</code>.</p>
+<h2>პაციენტის მონაცემები</h2>
+<h3>პაციენტის მოძიება</h3>
+<p><code>POST /api/patient/</code> მოითხოვს პაციენტის JWT-ს და JSON სხეულს <code>{&quot;personalNumber&quot;:&quot;00000000000&quot;}</code>. სხეულში მითითებული პირადი ნომერი უნდა ემთხვეოდეს ტოკენთან დაკავშირებულ პირად ნომერს. <code>200</code> პასუხია <code>{&quot;patients&quot;:[...]}</code>. თითოეულ ჩანაწერში არის <code>id</code> და შეიძლება იყოს <code>first_name</code>, <code>last_name</code>, <code>date_of_birth</code>, <code>address</code>, <code>mobile_phone</code>, <code>email</code> და <code>inno_code</code>.</p>
+<h3>პაციენტის რეგისტრაცია</h3>
+<p><code>POST /api/patient/create/</code> პაციენტის JWT-ის გარეშე ქმნის პაციენტის ჩანაწერს. სავალდებულო ველებია <code>personalNumber</code>, <code>firstName</code>, <code>lastName</code>, <code>dateOfBirth</code> და <code>sex</code> (<code>male</code> ან <code>female</code>). არასავალდებულოა <code>externalCode</code>, <code>name</code> და <code>note</code>. თუ <code>name</code> არ არის მითითებული, სრული სახელი სახელისა და გვარისგან შეიქმნება.</p>
+<pre><code>{
+  &quot;personalNumber&quot;: &quot;00000000000&quot;,
+  &quot;firstName&quot;: &quot;ნინო&quot;,
+  &quot;lastName&quot;: &quot;გიორგაძე&quot;,
+  &quot;dateOfBirth&quot;: &quot;1990-01-15&quot;,
+  &quot;sex&quot;: &quot;female&quot;
+}</code></pre>
+<p><code>201</code> პასუხში ბრუნდება <code>partnerId</code>, ავტომატურად მინიჭებული <code>patientCode</code>, <code>personalNumber</code>, <code>firstName</code>, <code>lastName</code>, <code>name</code>, <code>dateOfBirth</code> და <code>sex</code>. პასუხი შეიძლება შეიცავდეს <code>externalCode</code> და <code>note</code> ველებსაც.</p>
+<h2>შეკვეთის გაგზავნა</h2>
+<p><code>POST /api/orders/</code> პაციენტის JWT-ის გარეშე ქმნის შეკვეთას OpenERP-ში. ოპერაცია პირადი ნომრით პოულობს პაციენტს ან ქმნის ახალ ჩანაწერს, შემდეგ კი კვლევების კოდებით ამატებს შეკვეთის პოზიციებს.</p>
+<div class="table"><table><thead><tr><th>JSON ველი</th><th>ტიპი</th><th>გამოყენება</th></tr></thead><tbody><tr><td><code>datetime</code></td><td>თარიღი და დრო</td><td>სავალდებულო. შეკვეთის დრო ISO 8601 ფორმატში.</td></tr><tr><td><code>externalInfo.visitNumber</code></td><td>სტრიქონი</td><td>სავალდებულო. ვიზიტის ნომერი, რომელიც ინახება როგორც გარე მითითება.</td></tr><tr><td><code>patient.personalNumber</code></td><td>სტრიქონი</td><td>სავალდებულო. პაციენტის პირადი ნომერი.</td></tr><tr><td><code>patient.firstName</code>, <code>patient.lastName</code>, <code>patient.dateOfBirth</code>, <code>patient.sex</code>, <code>patient.name</code></td><td>სტრიქონები</td><td>პაციენტის მონაცემები. ახალი პაციენტისთვის მიაწოდეთ სახელი, გვარი, დაბადების თარიღი და სქესი. სქესის მნიშვნელობაა <code>male</code> ან <code>female</code>.</td></tr><tr><td><code>patient.externalCode</code>, <code>patient.note</code></td><td>სტრიქონები ან <code>null</code></td><td>არასავალდებულო ველები შეკვეთის სქემაში.</td></tr><tr><td><code>tests</code></td><td>ობიექტების მასივი</td><td>სავალდებულო. თითოეულ ჩანაწერში სავალდებულოა <code>testCode</code>, რომელიც OpenERP-ის პროდუქტის <code>default_code</code>-ს უნდა ემთხვეოდეს. <code>transactionCode</code> სქემაში არასავალდებულოა.</td></tr><tr><td><code>weight</code>, <code>height</code>, <code>volume</code></td><td>სტრიქონები ან <code>null</code></td><td>არასავალდებულო. წონა, სიმაღლე და ნიმუშის მოცულობა.</td></tr><tr><td><code>pregnancyWeek</code></td><td>მთელი რიცხვი ან <code>null</code></td><td>არასავალდებულო. ორსულობის კვირა.</td></tr><tr><td><code>urgent</code></td><td>ლოგიკური</td><td>არასავალდებულო. ნაგულისხმევი მნიშვნელობაა <code>false</code>.</td></tr></tbody></table></div>
+<pre><code>{
+  &quot;datetime&quot;: &quot;2026-11-19T10:30:00+04:00&quot;,
+  &quot;externalInfo&quot;: {&quot;visitNumber&quot;: &quot;VISIT-DEMO-001&quot;},
+  &quot;patient&quot;: {
+    &quot;personalNumber&quot;: &quot;00000000000&quot;,
+    &quot;firstName&quot;: &quot;ნინო&quot;,
+    &quot;lastName&quot;: &quot;გიორგაძე&quot;,
+    &quot;dateOfBirth&quot;: &quot;1990-01-15&quot;,
+    &quot;sex&quot;: &quot;female&quot;
+  },
+  &quot;urgent&quot;: false,
+  &quot;tests&quot;: [{&quot;testCode&quot;: &quot;EXAMPLE-TEST&quot;}]
+}</code></pre>
+<p><code>201</code> პასუხში მიიღებთ <code>orderId</code>-ს, <code>orderName</code>-ს, <code>partnerId</code>-ს, <code>visitNumber</code>-ს, კვლევების რაოდენობას (<code>testCount</code>) და შეკვეთის პოზიციების ID-ებს (<code>orderLines</code>). <code>patientCode</code> შეიძლება იყოს <code>null</code>. <code>orderId</code> გაყიდვის შეკვეთის იდენტიფიკატორია. პაციენტის ლაბორატორიული შეკვეთის დეტალებისთვის გამოიყენეთ <code>labOrders[].id</code>. ქსელური შეფერხების შემდეგ, იგივე შეკვეთის ხელახლა გაგზავნამდე გადაამოწმეთ, შეიქმნა თუ არა პირველი მოთხოვნის ჩანაწერი. სქემა დუბლირებისგან დაცვის გარანტიას არ განსაზღვრავს.</p>
+<h2>პაციენტის ლაბორატორიული შედეგები</h2>
+<p>ქვემოთ მოცემული ყველა ოპერაცია მოითხოვს პაციენტის JWT-ს და აბრუნებს ტოკენთან დაკავშირებული პაციენტის მონაცემებს.</p>
+<div class="table"><table><thead><tr><th>მეთოდი და მისამართი</th><th><code>200</code> პასუხი</th></tr></thead><tbody><tr><td><code>GET /api/patient/laborders/</code></td><td><code>labOrders</code> და <code>totalLabOrders</code>. სია დალაგებულია თარიღის კლებადობით.</td></tr><tr><td><code>GET /api/patient/laborders/{id}/</code></td><td>ერთი ლაბორატორიული შეკვეთა, მისი პარამეტრები და დაკავშირებული PDF ფაილები, თუ არსებობს.</td></tr><tr><td><code>GET /api/patient/laborders/stats/</code></td><td><code>stats</code> და <code>totalRecords</code>. დასრულებული კვლევების პარამეტრების ისტორია.</td></tr><tr><td><code>GET /api/patient/laborders/stats/{categ_id}/</code></td><td>იგივე ფორმატი მითითებული ლაბორატორიული კატეგორიისთვის.</td></tr><tr><td><code>GET /api/patient/pivot/?categoryId=123&amp;maxResults=5</code></td><td>შერჩეული კატეგორიის შედეგების შედარების ცხრილი.</td></tr></tbody></table></div>
+<p><strong>შეკვეთის ობიექტი.</strong> ძირითადი ველებია <code>id</code>, <code>name</code> და <code>categ_id</code>. შეიძლება დაბრუნდეს <code>state</code>, <code>date_order</code>, <code>date_done</code>, <code>create_date</code>, <code>write_date</code>, <code>user_portal_categ_id</code>, <code>user_portal_categ_name</code>, <code>user_portal_categ_name_geo</code>, <code>comment_inside</code>, <code>comment_inside_en</code>, <code>has_details</code>, <code>meta_keywords</code>, <code>pregnancy_week</code> და <code>pregnancy_week_geo</code>.</p>
+<p><strong>პარამეტრები.</strong> <code>parameters</code> მასივში <code>id</code> არის შედეგის ჩანაწერის ID, <code>parameter_id</code> — პარამეტრის ID, <code>uom_id</code> — საზომი ერთეულის ID. <code>value</code>, <code>value_min</code> და <code>value_max</code> ათწილადი სტრიქონებია ან <code>null</code>. ტექსტური შედეგებია <code>value_text</code> და <code>value_text_geo</code>, ხოლო ტექსტური რეფერენსებია <code>value_text_ref</code> და <code>value_text_ref_geo</code>. ასევე შეიძლება დაბრუნდეს <code>parameter_name</code>, <code>parameter_name_geo</code>, <code>parameter_abbr</code>, <code>abnormal_indicator</code>, <code>uom_name</code>, <code>uom_name_geo</code>, <code>state</code>, <code>comment</code>, <code>commenten</code>, <code>sequence</code>, <code>instrument_name</code>, <code>updated_at</code>, <code>reference_range</code>, <code>material_id</code>, <code>material_name</code> და <code>material_name_geo</code>.</p>
+<p><strong>PDF ფაილები.</strong> <code>pdf_files</code> მასივის ელემენტში <code>url</code> არის ფაილის სრული მისამართი. დამატებით გვხვდება <code>uuid</code>, <code>name</code>, <code>comment</code> და <code>res_model</code>.</p>
+<p><strong>სტატისტიკა.</strong> <code>stats</code> მასივის თითოეულ ჩანაწერს აქვს <code>laborder_id</code>, <code>categ_id</code>, <code>categ_name_eng</code>, <code>categ_name_geo</code>, <code>param_id_uom</code> და <code>parameter</code>. დამატებითი ველებია <code>date</code>, <code>value</code> და <code>orderby</code>. <code>param_id_uom</code> აერთიანებს პარამეტრისა და საზომი ერთეულის იდენტიფიკატორებს.</p>
+<h3>შედეგების შედარების ცხრილი</h3>
+<p><code>categoryId</code> სავალდებულო მთელი რიცხვია. სტატისტიკის <code>categ_id</code> და შედარების ცხრილის <code>categoryId</code> აღნიშნავს ლაბორატორიულ კატეგორიას. კატალოგის <code>web_category_id</code> ვებკატეგორიის იდენტიფიკატორია. <code>maxResults</code> არის უახლესი შედეგების მაქსიმალური რაოდენობა, მთელი რიცხვი 1-დან 50-მდე. ნაგულისხმევი მნიშვნელობაა 5. ლოკალიზაციისთვის გამოიყენეთ <code>Accept-Language: ka_GE</code> ან <code>Accept-Language: en_US</code>. ნაგულისხმევია <code>ka_GE</code>.</p>
+<pre><code>{
+  &quot;categoryId&quot;: 123,
+  &quot;categoryName&quot;: &quot;სისხლის საერთო ანალიზი&quot;,
+  &quot;patientId&quot;: 456,
+  &quot;columns&quot;: [
+    {&quot;laborderId&quot;: 1001, &quot;date&quot;: &quot;2026-10-15&quot;},
+    {&quot;laborderId&quot;: 1002, &quot;date&quot;: &quot;2026-11-19&quot;}
+  ],
+  &quot;rows&quot;: [
+    {
+      &quot;parameterIdUom&quot;: &quot;10/1&quot;,
+      &quot;parameter&quot;: &quot;ჰემოგლობინი,გ/ლ&quot;,
+      &quot;orderby&quot;: 1,
+      &quot;values&quot;: {&quot;col_0&quot;: &quot;145&quot;, &quot;col_1&quot;: &quot;148&quot;}
+    }
+  ],
+  &quot;totalRows&quot;: 1
+}</code></pre>
+<p><code>columns</code> განსაზღვრავს სვეტების რიგს. თითოეული შედეგის მნიშვნელობა <code>rows[].values</code>-ში მიბმულია სვეტის ნულიდან დაწყებულ პოზიციაზე. <code>col_0</code> პირველ სვეტს ეკუთვნის, <code>col_1</code> — მეორეს.</p>
+<h2>HTTP სტატუსები და შეცდომები</h2>
+<div class="table"><table><thead><tr><th>სტატუსი</th><th>მნიშვნელობა</th></tr></thead><tbody><tr><td><code>200 OK</code></td><td>მოთხოვნა შესრულდა. პაციენტის შემოწმებისას დამთხვევას განსაზღვრავს <code>exists</code>.</td></tr><tr><td><code>201 Created</code></td><td>პაციენტის ან შეკვეთის შექმნის ოპერაცია შესრულდა.</td></tr><tr><td><code>400 Bad Request</code></td><td>შეამოწმეთ სავალდებულო ველები, ტიპები, ფორმატი და ველების დასაშვები მნიშვნელობები.</td></tr><tr><td><code>401 Unauthorized</code></td><td>წვდომის ან განახლების ტოკენი აკლია, გაუქმებულია, არასწორია ან ვადაგასულია.</td></tr><tr><td><code>403 Forbidden</code></td><td>მოთხოვნილ მონაცემზე წვდომა შეზღუდულია, მაგალითად, თუ პაციენტის მოძიებისას პირადი ნომერი ტოკენს არ შეესაბამება.</td></tr><tr><td><code>404 Not Found</code></td><td>ჩანაწერი ვერ მოიძებნა ან პაციენტს მასზე წვდომა არ აქვს.</td></tr><tr><td><code>500 Internal Server Error</code></td><td>მოთხოვნის შესრულებისას სერვერზე შეცდომა მოხდა.</td></tr></tbody></table></div>
+<p>შეცდომის პასუხი შეიძლება შეიცავდეს <code>detail</code> ან <code>error</code> ველს, ან ველების მიხედვით დაჯგუფებულ ვალიდაციის შეტყობინებებს. გაუქმების ოპერაციები ზოგ შემთხვევაში იყენებს <code>success</code>, <code>tokensRevoked</code> და <code>message</code> ველებს. შეცდომის დამუშავება ააგეთ HTTP სტატუსზე და ხელმისაწვდომი პასუხის ველებზე.</p>
+<h2>OpenAPI სქემის შენიშვნები</h2>
+<ul>
+<li>კატალოგის სიებზე OpenAPI აღწერაში მასივია მითითებული, ობიექტს კი შიგნით უკვე აქვს <code>results</code> მასივი. ინტეგრაციაში გამოიყენეთ <code>{&quot;results&quot;:[...]}</code> ფორმატი. ეს ფორმა გადამოწმებულია კატეგორიების ცოცხალ პასუხში და შესაბამისი სიის ოპერაციების კოდში.</li>
+<li>ყველა სესიის გაუქმების ოპერაციის Swagger აღწერა მოითხოვს ავთენტიფიკაციას, სქემაში კი უსაფრთხოების სქემა ამ ოპერაციისთვის მითითებული არ არის. ამ ოპერაციის გამოყენების პირობები API-ის მომწოდებელთან დაზუსტებას საჭიროებს.</li>
+</ul>
+</main>
+</body>
+</html>
