@@ -14,8 +14,8 @@ class PatientToken(models.Model):
     jti = models.CharField(max_length=255, unique=True, db_index=True, help_text=_(
         'JWT Token ID (jti claim) - unique identifier for the token'
     ))
-    personal_number = models.CharField(max_length=11, db_index=True, help_text=_(
-        'Patient personal identification number (11 digits)'
+    personal_number = models.CharField(max_length=64, db_index=True, help_text=_(
+        'Patient personal identification number (11 digits for Georgian citizens)'
     ))
     mobile_phone = models.CharField(max_length=9, help_text=_(
         'Patient mobile phone number (9 digits, without country code)'

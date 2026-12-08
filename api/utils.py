@@ -17,6 +17,8 @@ from django.utils import timezone
 from datetime import datetime, timedelta
 from decimal import Decimal
 
+from .patient_types import GEORGIAN_CITIZEN, PATIENT_TYPE_TO_SPECIAL_TYPE
+
 import uuid
 
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -433,13 +435,15 @@ def get_oerp_connection():
     """
     return connections['openerp']
 
-def get_patient_by_personal_number(personal_number):
+def get_patient_by_personal_number(personal_number, partner_id=None):
     """
     Query OpenERP database for patient(s) by personal number.
     Returns a list of patient dictionaries with their details.
     
     Args:
-        personal_number: 11-digit Georgian personal identification number
+        personal_number: Patient's personal identification number
+        partner_id: Optional res_partner id; when given, the patient is looked up by id
+            instead of by personal number
         
     Returns:
         List of dictionaries containing patient data, or empty list if not found
@@ -447,13 +451,17 @@ def get_patient_by_personal_number(personal_number):
     patients = []
     
     with get_oerp_connection().cursor() as cursor:
-        sql = """
+        if partner_id:
+            where, param = "id = %s", partner_id
+        else:
+            where, param = "inno_id = %s", personal_number
+        sql = f"""
             SELECT id, inno_first_name, inno_last_name, inno_birthdate, 
                    street, mobile, email, inno_code
             FROM res_partner
-            WHERE inno_id = %s AND inno_patient = true AND active = true
+            WHERE {where} AND inno_patient = true AND active = true
         """
-        cursor.execute(sql, (personal_number,))
+        cursor.execute(sql, (param,))
         
         columns = ['id', 'first_name', 'last_name', 'date_of_birth', 
                   'address', 'mobile_phone', 'email', 'inno_code']
@@ -461,28 +469,36 @@ def get_patient_by_personal_number(personal_number):
         for row in cursor.fetchall():
             patients.append(dict(zip(columns, row)))
     
-    logger.debug(f"get_patient_by_personal_number({personal_number}) found {len(patients)} patient(s)")
+    logger.debug(f"get_patient_by_personal_number({personal_number}, partner_id={partner_id}) found {len(patients)} patient(s)")
     return patients
 
 
-def check_patient_exists(personal_number, mobile_phone):
+def find_patient_partner_id(personal_number, mobile_phone, patient_type=GEORGIAN_CITIZEN):
     """
-    Check if a patient exists in OpenERP database with matching personal number and mobile phone.
+    Find the res_partner id of a patient with matching personal number, patient type and mobile phone.
     Handles multiple phone numbers separated by comma, semicolon, or period.
     
     Args:
-        personal_number: 11-digit Georgian personal identification number
+        personal_number: Patient's personal identification number
         mobile_phone: 9-digit mobile phone number (without country code)
+        patient_type: One of PATIENT_TYPE_TO_SPECIAL_TYPE keys
         
     Returns:
-        Boolean: True if patient exists with matching phone, False otherwise
+        res_partner id (lowest id if several match), or None if no patient matches
     """
+    special_type = PATIENT_TYPE_TO_SPECIAL_TYPE[patient_type]
+    if special_type:
+        type_clause, type_params = "special_type = %s", (special_type,)
+    else:
+        type_clause, type_params = "COALESCE(special_type, '') = ''", ()
+
     with get_oerp_connection().cursor() as cursor:
         # Use regexp_split_to_table to handle comma/semicolon/period separated phone numbers
-        sql = """
-            SELECT COUNT(*) 
+        sql = f"""
+            SELECT id
             FROM res_partner
             WHERE inno_id = %s 
+              AND {type_clause}
               AND inno_patient = true
               AND active = true
               AND EXISTS (
@@ -490,13 +506,20 @@ def check_patient_exists(personal_number, mobile_phone):
                   FROM regexp_split_to_table(trim(mobile), '[,;.]') AS phone
                   WHERE trim(phone) = %s
               )
+            ORDER BY id
+            LIMIT 1
         """
-        cursor.execute(sql, (personal_number, mobile_phone))
-        count = cursor.fetchone()[0]
+        cursor.execute(sql, (personal_number, *type_params, mobile_phone))
+        row = cursor.fetchone()
     
-    exists = count > 0
-    logger.debug(f"check_patient_exists({personal_number}, {mobile_phone}) = {exists}")
-    return exists
+    partner_id = row[0] if row else None
+    logger.debug(f"find_patient_partner_id({personal_number}, {mobile_phone}, {patient_type}) = {partner_id}")
+    return partner_id
+
+
+def check_patient_exists(personal_number, mobile_phone, patient_type=GEORGIAN_CITIZEN):
+    """Boolean wrapper around find_patient_partner_id."""
+    return find_patient_partner_id(personal_number, mobile_phone, patient_type) is not None
 
 
 def get_parameter_abnormal_indicator(row):
@@ -577,7 +600,7 @@ def generate_reference_range(row):
     else:
         return 'Error'
 
-def get_lab_orders(personal_number, laborder_id=None, include_parameters=False):
+def get_lab_orders(personal_number, laborder_id=None, include_parameters=False, partner_id=None):
     """
     Query OpenERP database for lab orders by patient's personal number.
     Joins inno_laborder with res_partner to filter by personal number.
@@ -594,7 +617,7 @@ def get_lab_orders(personal_number, laborder_id=None, include_parameters=False):
     """
     with get_oerp_connection().cursor() as cursor:
         # Build WHERE clause
-        where_clauses = ["rp.inno_id = %(personal_number)s", "rp.inno_patient = true", "lo.create_date >= '2020-01-01'", "lo.state = 'done'"]
+        where_clauses = ["rp.id = %(partner_id)s" if partner_id else "rp.inno_id = %(personal_number)s", "rp.inno_patient = true", "lo.create_date >= '2020-01-01'", "lo.state = 'done'"]
 
         # comment_inside and comment_inside_en are only shown for certain categories (parent_id in 15 (ადგილობრივი), 35 (ფილიალები))
         LOCAL_CATEGORY_PARENT_IDS = (15, 35)
@@ -620,6 +643,7 @@ def get_lab_orders(personal_number, laborder_id=None, include_parameters=False):
 
         params_dict = {
             'personal_number': personal_number,
+            'partner_id': partner_id,
             'laborder_id': laborder_id,
             'local_category_parent_ids': LOCAL_CATEGORY_PARENT_IDS,
             'no_details_category_ids': NO_DETAILS_CATEGORY_IDS,
@@ -830,7 +854,7 @@ def get_lab_order_detail(personal_number, laborder_id):
     return get_lab_orders(personal_number, laborder_id, include_parameters=True)
 
 
-def get_lab_order_stats(personal_number, categ_id=None):
+def get_lab_order_stats(personal_number, categ_id=None, partner_id=None):
     """
     Query OpenERP database for lab order statistics by patient's personal number.
     Returns aggregated parameter data across all completed lab orders.
@@ -846,10 +870,10 @@ def get_lab_order_stats(personal_number, categ_id=None):
         # First get the partner_id for this personal number
         sql_partner = """
             SELECT id FROM res_partner 
-            WHERE inno_id = %s AND inno_patient = true
+            WHERE {} = %s AND inno_patient = true
             LIMIT 1
-        """
-        cursor.execute(sql_partner, (personal_number,))
+        """.format('id' if partner_id else 'inno_id')
+        cursor.execute(sql_partner, (partner_id or personal_number,))
         partner_row = cursor.fetchone()
         
         if not partner_row:
@@ -1083,7 +1107,7 @@ def parse_device_name(user_agent):
     return f"{browser} on {os_name}"
 
 
-def generate_patient_tokens(personal_number, mobile_phone, client_ip=None, user_agent=None):
+def generate_patient_tokens(personal_number, mobile_phone, client_ip=None, user_agent=None, partner_id=None):
     """
     Generate access and refresh tokens for a patient.
     Creates a new session and stores tokens in PatientToken model.
@@ -1117,6 +1141,8 @@ def generate_patient_tokens(personal_number, mobile_phone, client_ip=None, user_
     refresh['mobile_phone'] = mobile_phone
     refresh['patient_type'] = 'patient'  # Use different claim name to avoid conflict
     refresh['session_id'] = str(session_id)  # Add session ID to token claims
+    if partner_id is not None:
+        refresh['partner_id'] = partner_id
     
     # Get access token from refresh
     access = refresh.access_token
@@ -1124,6 +1150,8 @@ def generate_patient_tokens(personal_number, mobile_phone, client_ip=None, user_
     access['mobile_phone'] = mobile_phone
     access['patient_type'] = 'patient'  # Use different claim name to avoid conflict
     access['session_id'] = str(session_id)
+    if partner_id is not None:
+        access['partner_id'] = partner_id
     
     # Calculate expiration times
     access_lifetime = settings.SIMPLE_JWT['ACCESS_TOKEN_LIFETIME']
@@ -1211,6 +1239,7 @@ def refresh_patient_token(refresh_token_string):
         personal_number = refresh.get('personal_number')
         mobile_phone = refresh.get('mobile_phone')
         session_id = refresh.get('session_id', patient_token.session_id)  # Preserve session_id
+        partner_id = refresh.get('partner_id')
         
         # Generate new access token
         access = refresh.access_token
@@ -1218,6 +1247,8 @@ def refresh_patient_token(refresh_token_string):
         access['mobile_phone'] = mobile_phone
         access['patient_type'] = 'patient'  # Use different claim name to avoid conflict
         access['session_id'] = str(session_id)
+        if partner_id is not None:
+            access['partner_id'] = partner_id
         
         # Calculate expiration
         access_lifetime = settings.SIMPLE_JWT['ACCESS_TOKEN_LIFETIME']
@@ -1248,6 +1279,8 @@ def refresh_patient_token(refresh_token_string):
             new_refresh['mobile_phone'] = mobile_phone
             new_refresh['patient_type'] = 'patient'  # Use different claim name to avoid conflict
             new_refresh['session_id'] = str(session_id)
+            if partner_id is not None:
+                new_refresh['partner_id'] = partner_id
             
             refresh_lifetime = settings.SIMPLE_JWT['REFRESH_TOKEN_LIFETIME']
             refresh_expires_at = timezone.now() + refresh_lifetime
@@ -1489,7 +1522,7 @@ def generate_pivot_table(personal_number, category_id, max_results=5, lang='ka_G
 
 
 
-def generate_pivot_table_v2(personal_number, category_id, max_results=5, lang='ka_GE'):
+def generate_pivot_table_v2(personal_number, category_id, max_results=5, lang='ka_GE', partner_id=None):
     """
     Generate a pivot table of lab order parameters for a patient.
     Same as generate_pivot_table, but orderby is not part of the pivot index, so a
@@ -1519,10 +1552,10 @@ def generate_pivot_table_v2(personal_number, category_id, max_results=5, lang='k
         # First get the partner_id for this personal number
         sql_partner = """
             SELECT id FROM res_partner 
-            WHERE inno_id = %s AND inno_patient = true AND active = true
+            WHERE {} = %s AND inno_patient = true AND active = true
             LIMIT 1
-        """
-        cursor.execute(sql_partner, (personal_number,))
+        """.format('id' if partner_id else 'inno_id')
+        cursor.execute(sql_partner, (partner_id or personal_number,))
         partner_row = cursor.fetchone()
         
         if not partner_row:

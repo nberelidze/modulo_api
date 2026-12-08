@@ -36,7 +36,7 @@ from .serializers import LabTestSerializer, LabTestsSerializer, LabTestCategorie
 
 from .authentication import PatientJWTAuthentication
 
-from .utils import get_labtests, get_labtest_parameters, get_patient_by_personal_number, check_patient_exists, \
+from .utils import get_labtests, get_labtest_parameters, get_patient_by_personal_number, find_patient_partner_id, \
     get_web_product_categories, get_labtests_by_web_category, \
     generate_patient_tokens, refresh_patient_token, revoke_patient_tokens, get_lab_orders, get_lab_order_stats, \
     create_partner, get_or_create_patient, create_sale_order, generate_pivot_table, generate_pivot_table_v2,\
@@ -223,7 +223,7 @@ class GetPatient(APIView):
                     status=status.HTTP_403_FORBIDDEN
                 )
 
-            patient_data_list = get_patient_by_personal_number(data['personalNumber'])
+            patient_data_list = get_patient_by_personal_number(data['personalNumber'], partner_id=request.auth.get('partner_id'))
             
             if patient_data_list:
                 logger.info(f"/api/patient found {len(patient_data_list)} patient(s): {patient_data_list}")
@@ -256,9 +256,10 @@ class CheckPatientExists(APIView):
             data = serializer.validated_data
             logger.info("/api/patient/check request deserialized data %s", data)
 
-            exists = check_patient_exists(data['personalNumber'], data['mobilePhone'])
+            partner_id = find_patient_partner_id(data['personalNumber'], data['mobilePhone'], data['patientType'])
+            exists = partner_id is not None
             
-            logger.info(f"/api/patient/check patient exists: {exists} for personal number: {data['personalNumber']}, mobile: {data['mobilePhone']}")
+            logger.info(f"/api/patient/check patient exists: {exists} for personal number: {data['personalNumber']}, type: {data['patientType']}, mobile: {data['mobilePhone']}")
             
             response_data = {'exists': exists}
             
@@ -272,6 +273,7 @@ class CheckPatientExists(APIView):
                     tokens = generate_patient_tokens(
                         personal_number=data['personalNumber'],
                         mobile_phone=data['mobilePhone'],
+                        partner_id=partner_id,
                         client_ip=client_ip,
                         user_agent=user_agent
                     )
@@ -557,7 +559,7 @@ class GetPatientLabOrders(APIView):
         logger.info(f"/api/patient/laborders fetching lab orders for personal_number: {personal_number}")
         
         try:
-            lab_orders = get_lab_orders(personal_number)
+            lab_orders = get_lab_orders(personal_number, partner_id=request.auth.get('partner_id'))
             
             response_data = {
                 'labOrders': lab_orders,
@@ -621,7 +623,7 @@ class GetPatientLabOrderDetail(APIView):
         logger.info(f"/api/patient/laborders/{id} fetching lab order for personal_number: {personal_number}")
         
         try:
-            lab_order = get_lab_orders(personal_number, laborder_id=id, include_parameters=True)
+            lab_order = get_lab_orders(personal_number, laborder_id=id, include_parameters=True, partner_id=request.auth.get('partner_id'))
             
             if not lab_order:
                 logger.warning(f'/api/patient/laborders/{id} not found or access denied for personal_number: {personal_number}')
@@ -689,7 +691,7 @@ class GetPatientLabOrderStats(APIView):
         logger.info(f"/api/patient/laborders/stats fetching stats for personal_number: {personal_number}, categ_id: {categ_id}")
         
         try:
-            stats = get_lab_order_stats(personal_number, categ_id=categ_id)
+            stats = get_lab_order_stats(personal_number, categ_id=categ_id, partner_id=request.auth.get('partner_id'))
             
             response_data = {
                 'stats': stats,
@@ -1038,7 +1040,7 @@ class GetPatientPivotTable(APIView):
             if lang not in ['ka_GE', 'en_US']:
                 lang = 'ka_GE'
             
-            pivot_data = generate_pivot_table_v2(personal_number, category_id, max_results, lang)
+            pivot_data = generate_pivot_table_v2(personal_number, category_id, max_results, lang, partner_id=request.auth.get('partner_id'))
             
             if pivot_data is None:
                 logger.warning(f"/api/patient/pivot patient or category not found")

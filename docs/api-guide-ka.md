@@ -46,11 +46,11 @@ curl "$BASE_URL/api/patient/laborders/" \
 
 | მეთოდი და მისამართი | წვდომა | მოთხოვნა და წარმატებული პასუხი |
 | --- | --- | --- |
-| `POST /api/patient/check/` | პაციენტის JWT-ის გარეშე | `personalNumber` და `mobilePhone`. `200` — `exists` და წარმატებული დამთხვევისას ტოკენები. |
+| `POST /api/patient/check/` | პაციენტის JWT-ის გარეშე | `personalNumber` და `mobilePhone`; არასავალდებულო `patientType`: `georgian_citizen` (ნაგულისხმევი), `foreign_citizen`, `anonymous` ან `animal`. ქართველი მოქალაქისთვის `personalNumber` 11 ციფრია; უცხოელისთვის — ასოები/ციფრები, `-` და `/`; ანონიმურისა და ცხოველისთვის — ნებისმიერი არაცარიელი მნიშვნელობა. `mobilePhone` ყველა ტიპისთვის ქართული ფორმატისაა. `200` — `exists` და წარმატებული დამთხვევისას ტოკენები. |
 | `POST /api/patient/refresh/` | განახლების ტოკენი მოთხოვნის სხეულში | `{"refreshToken":"<REFRESH_TOKEN>"}`. `200` — `accessToken`, `expiresIn` და როტაციისას ახალი `refreshToken`. თუ ახალი განახლების ტოკენი მიიღეთ, ჩაანაცვლეთ შენახული მნიშვნელობა. |
 | `GET /api/patient/sessions/` | პაციენტის JWT | `200` — `sessions` და `totalSessions`. სესიაში მოცემულია `sessionId` (UUID), `deviceName`, `clientIp`, `createdAt`, `lastUsedAt` და `isActive`. |
 | `POST /api/patient/session/revoke/` | პაციენტის JWT | `{"sessionId":"<SESSION_UUID>"}`. აუქმებს მოცემულ სესიასთან დაკავშირებულ ტოკენებს. `200` — `success`, `tokensRevoked` და `message`. |
-| `POST /api/patient/revoke/` | მართვის ოპერაცია | პაციენტის ყველა ტოკენის გაუქმება. სავალდებულოა `personalNumber` (მაქსიმუმ 11 სიმბოლო). `reason` არასავალდებულოა (მაქსიმუმ 255 სიმბოლო). `200` — `success`, `tokensRevoked` და `message`. გამოყენებამდე წვდომის პირობები შეათანხმეთ API-ის მომწოდებელთან. |
+| `POST /api/patient/revoke/` | მართვის ოპერაცია | პაციენტის ყველა ტოკენის გაუქმება. სავალდებულოა `personalNumber` (მაქსიმუმ 64 სიმბოლო). `reason` არასავალდებულოა (მაქსიმუმ 255 სიმბოლო). `200` — `success`, `tokensRevoked` და `message`. გამოყენებამდე წვდომის პირობები შეათანხმეთ API-ის მომწოდებელთან. |
 
 განახლების ტოკენის უარყოფისას (`401`) ხელახლა გაიარეთ წვდომის მიღების პროცესი. კონკრეტული მოწყობილობიდან გასასვლელად გამოიყენეთ შესაბამისი `sessionId`.
 

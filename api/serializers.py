@@ -6,6 +6,10 @@ from rest_framework import serializers
 
 from zoneinfo import ZoneInfo
 
+from .patient_types import (
+    GEORGIAN_CITIZEN, PATIENT_TYPE_CHOICES, PATIENT_TYPE_TO_SPECIAL_TYPE, is_valid_partner_inno_id,
+)
+
 tzTBS = ZoneInfo('Asia/Tbilisi')
 
 class OerpUTCDateTimeField(serializers.DateTimeField):
@@ -170,23 +174,40 @@ class ExaminationResultRawSerializer(serializers.Serializer):
 class ExaminationResultsRawSerializer(serializers.Serializer):
     results = serializers.ListField(child=ExaminationResultRawSerializer())
 
-class GetPatientRequestSerializer(serializers.Serializer):
+class PatientIdentitySerializerMixin(serializers.Serializer):
+    """personalNumber + optional patientType; the ID rules depend on the patient type."""
     personalNumber = serializers.CharField()
+    patientType = serializers.ChoiceField(
+        choices=PATIENT_TYPE_CHOICES, required=False, default=GEORGIAN_CITIZEN,
+        help_text="georgian_citizen (default), foreign_citizen, anonymous or animal")
 
-    def validate_personalNumber(self, value):
-        """
-        Sanitize and validate the personal number to ensure it contains exactly 11 digits.
-        """
-        # Remove any non-digit characters
-        sanitized = ''.join(filter(str.isdigit, str(value)))
-        
-        if not sanitized:
-            raise serializers.ValidationError("Personal number must contain at least one digit.")
-        
-        if len(sanitized) != 11:
-            raise serializers.ValidationError(f"Personal number must be exactly 11 digits. Received {len(sanitized)} digits.")
-        
-        return sanitized
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        patient_type = attrs.get('patientType', GEORGIAN_CITIZEN)
+        special_type = PATIENT_TYPE_TO_SPECIAL_TYPE[patient_type]
+        value = attrs['personalNumber']
+
+        if special_type:
+            value = value.strip()
+        else:
+            # Georgian: strip non-digit characters (backward compatible)
+            value = ''.join(filter(str.isdigit, value))
+            if not value:
+                raise serializers.ValidationError({'personalNumber': "Personal number must contain at least one digit."})
+            if len(value) != 11:
+                raise serializers.ValidationError(
+                    {'personalNumber': f"Personal number must be exactly 11 digits. Received {len(value)} digits."})
+
+        if not is_valid_partner_inno_id(value, special_type):
+            raise serializers.ValidationError({'personalNumber': "Invalid personal number for the given patient type."})
+
+        attrs['personalNumber'] = value
+        attrs['patientType'] = patient_type
+        return attrs
+
+
+class GetPatientRequestSerializer(PatientIdentitySerializerMixin):
+    pass
 
 class GetPatientResponseSerializer(serializers.Serializer):
     id = serializers.IntegerField()
@@ -201,24 +222,8 @@ class GetPatientResponseSerializer(serializers.Serializer):
 class GetPatientResponseListSerializer(serializers.Serializer):
     patients = GetPatientResponseSerializer(many=True)
 
-class CheckPatientExistsRequestSerializer(serializers.Serializer):
-    personalNumber = serializers.CharField()
+class CheckPatientExistsRequestSerializer(PatientIdentitySerializerMixin):
     mobilePhone = serializers.CharField()
-
-    def validate_personalNumber(self, value):
-        """
-        Sanitize and validate the personal number to ensure it contains exactly 11 digits.
-        """
-        # Remove any non-digit characters
-        sanitized = ''.join(filter(str.isdigit, str(value)))
-        
-        if not sanitized:
-            raise serializers.ValidationError("Personal number must contain at least one digit.")
-        
-        if len(sanitized) != 11:
-            raise serializers.ValidationError(f"Personal number must be exactly 11 digits. Received {len(sanitized)} digits.")
-        
-        return sanitized
 
     def validate_mobilePhone(self, value):
         """
@@ -264,7 +269,7 @@ class TokenRefreshResponseSerializer(serializers.Serializer):
     expiresIn = serializers.IntegerField(help_text="Access token lifetime in seconds")
 
 class RevokeTokenRequestSerializer(serializers.Serializer):
-    personalNumber = serializers.CharField(max_length=11, required=True, help_text="Patient personal identification number")
+    personalNumber = serializers.CharField(max_length=64, required=True, help_text="Patient personal identification number")
     reason = serializers.CharField(max_length=255, required=False, help_text="Reason for token revocation")
 
 class RevokeTokenResponseSerializer(serializers.Serializer):

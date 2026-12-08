@@ -67,6 +67,7 @@ class PatientJWTAuthentication(BaseAuthentication):
             patient_data = {
                 'personal_number': access_token.get('personal_number'),
                 'mobile_phone': access_token.get('mobile_phone'),
+                'partner_id': access_token.get('partner_id'),
                 'jti': jti,
                 'token_created_at': patient_token.created_at,
             }
