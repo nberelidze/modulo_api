@@ -12,7 +12,7 @@ from django.views import View
 from django.http import HttpResponse, HttpRequest
 from django.template.response import TemplateResponse
 from django.shortcuts import render
-from drf_spectacular.utils import extend_schema, OpenApiParameter
+from drf_spectacular.utils import extend_schema, OpenApiParameter, OpenApiExample
 
 from rest_framework import status
 from rest_framework import viewsets
@@ -239,7 +239,30 @@ class GetPatient(APIView):
 
 @extend_schema(
     tags=['Patient'],
+    summary='Check patient and obtain JWT tokens',
+    description=(
+        "Checks that a patient with the given personal number, patient type and mobile phone exists. "
+        "On a match, returns `exists=true` with access and refresh tokens; otherwise only `exists=false`.\n\n"
+        "**patientType** (optional, defaults to `georgian_citizen`, so existing integrations need no change):\n"
+        "- `georgian_citizen`: `personalNumber` is 11 digits (non-digit characters are stripped).\n"
+        "- `foreign_citizen`: `personalNumber` may contain letters, digits, `-` and `/`, with at least one "
+        "letter or digit. It is sent as-is, only trimmed.\n"
+        "- `anonymous` / `animal`: `personalNumber` is any non-blank value.\n\n"
+        "`mobilePhone` must be a Georgian mobile number (5 + 8 digits, optional 995 prefix) for every type.\n\n"
+        "The returned tokens are bound to the matched patient record, so other patient endpoints "
+        "return data only for that patient. Send the access token as `Authorization: Bearer <token>`."
+    ),
     request=CheckPatientExistsRequestSerializer,
+    examples=[
+        OpenApiExample('Georgian citizen', request_only=True,
+                       value={'personalNumber': '01234567890', 'mobilePhone': '555123456'}),
+        OpenApiExample('Foreign citizen', request_only=True,
+                       value={'personalNumber': 'AB-123/4', 'patientType': 'foreign_citizen',
+                              'mobilePhone': '555123456'}),
+        OpenApiExample('Animal', request_only=True,
+                       value={'personalNumber': 'DOG-0001', 'patientType': 'animal',
+                              'mobilePhone': '555123456'}),
+    ],
     responses={
         200: CheckPatientExistsResponseSerializer
     }
